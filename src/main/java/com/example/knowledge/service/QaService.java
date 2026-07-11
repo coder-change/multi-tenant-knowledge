@@ -1,119 +1,109 @@
 package com.example.knowledge.service;
 
+import com.example.knowledge.dto.ChatMessageDTO;
 import com.example.knowledge.dto.QaRequest;
 import com.example.knowledge.dto.QaResponse;
-import com.example.knowledge.dto.RetrievedChunk;
+import com.example.knowledge.entity.Conversation;
 import com.example.knowledge.tenant.TenantContext;
+import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.ai.chat.model.ChatResponse;
-import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.util.List;
 
+/**
+ * 同步问答服务（第四阶段版本）。
+ *
+ * 相较于第二阶段的直连 VectorSearch + LLM，本版本走完整的 ChatOrchestrator 编排链路：
+ *   PII 脱敏 → Prompt Guard → 问题改写 → 混合检索 → Rerank → 上下文压缩 →
+ *   LLM 调用 → Response Guard → 答案校验 → 引用对齐。
+ *
+ * 同时负责：
+ *   - 会话的获取/创建与历史加载（多轮上下文）
+ *   - 用户问题 / AI 回答的持久化
+ *   - 用量记录与计费
+ */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class QaService {
 
-    private final VectorSearchService vectorSearchService;
-    private final ChatClient chatClient;
+    private final ChatOrchestrator chatOrchestrator;
+    private final ConversationService conversationService;
     private final QuotaService quotaService;
     private final UsageLogService usageLogService;
     private final BillingService billingService;
 
-    private static final String SYSTEM_PROMPT = """
-            你是一位专业的企业知识库助手。请根据提供的参考文档片段回答用户问题。
-            规则：
-            1. 只使用提供的参考文档，不要编造信息
-            2. 如果参考文档中没有答案，请明确告知
-            3. 回答要简洁、准确、专业
-            4. 可以适当引用文档中的关键信息
-            """;
-
-    public QaResponse ask(QaRequest request) {
+    public QaResponse ask(QaRequest request, HttpServletRequest httpRequest) {
         long startTime = System.currentTimeMillis();
         String tenantId = TenantContext.getTenantId();
         Long userId = TenantContext.getUserId();
+        String username = TenantContext.getUsername();
+        String question = request.getQuestion();
 
         // 0. 月度问答配额校验
         quotaService.checkMonthlyQuestionQuota(tenantId);
 
-        // 1. 向量检索
-        List<RetrievedChunk> chunks = vectorSearchService.search(
-                request.getQuestion(), tenantId, 5
-        );
+        // 1. 获取或创建会话
+        Conversation conversation = getOrCreateConversation(request, tenantId, userId, username, httpRequest);
+        Long conversationId = conversation.getId();
 
-        // 2. 构建上下文
-        String context = buildContext(chunks);
+        // 2. 加载历史消息（多轮上下文）
+        List<ChatMessageDTO> history = conversationService.loadHistoryMessages(conversationId);
 
-        // 3. 调用 LLM 并取 token 用量
-        ChatResponse chatResponse = chatClient.prompt()
-                .system(SYSTEM_PROMPT)
-                .user(buildUserPrompt(request.getQuestion(), context))
-                .call()
-                .chatResponse();
+        // 3. 走 Orchestrator 执行完整 RAG 链路
+        ChatOrchestrator.OrchestratorResult result = chatOrchestrator.execute(request, tenantId, history);
 
-        String answer = chatResponse.getResult().getOutput().getText();
-        int totalTokens = extractTotalTokens(chatResponse);
+        // 4. 保存用户问题
+        conversationService.saveUserMessage(conversationId, tenantId, userId, question, result.sanitizedQuestion());
 
-        // 4. 记录用量 + 实时成本（计费依据）
-        BigDecimal cost = billingService.calculateAskCost(tenantId, totalTokens);
-        usageLogService.recordAsk(tenantId, userId, totalTokens, cost);
+        // 5. 保存 AI 回答
+        conversationService.saveAssistantMessage(conversationId, tenantId, userId,
+                result.qaResponse().getAnswer(), result);
+
+        // 6. 记录用量 + 计费
+        BigDecimal cost = billingService.calculateAskCost(tenantId, result.totalTokens());
+        usageLogService.recordAsk(tenantId, userId, result.totalTokens(), cost);
 
         long latency = System.currentTimeMillis() - startTime;
-        log.info("问答完成: latency={}ms, chunks={}, tokens={}", latency, chunks.size(), totalTokens);
+        log.info("问答完成: conversationId={}, latency={}ms, tokens={}",
+                conversationId, latency, result.totalTokens());
 
-        return QaResponse.builder()
-                .answer(answer)
-                .sources(chunks)
-                .confidence(calculateConfidence(chunks))
-                .latencyMs(latency)
-                .build();
+        return result.qaResponse();
     }
 
-    private int extractTotalTokens(ChatResponse response) {
-        if (response == null || response.getMetadata() == null) {
-            return 0;
+    private Conversation getOrCreateConversation(QaRequest request, String tenantId,
+                                                  Long userId, String username,
+                                                  HttpServletRequest httpRequest) {
+        // sessionId 非空 → 复用已有会话
+        if (request.getSessionId() != null && !request.getSessionId().isBlank()) {
+            try {
+                Long convId = Long.parseLong(request.getSessionId());
+                var vo = conversationService.getConversationWithMessages(convId, tenantId, userId);
+                if (vo != null) {
+                    Conversation conv = new Conversation();
+                    conv.setId(convId);
+                    conv.setTenantId(tenantId);
+                    conv.setUserId(userId);
+                    return conv;
+                }
+            } catch (NumberFormatException e) {
+                log.warn("无效的 sessionId: {}", request.getSessionId());
+            }
         }
-        Usage usage = response.getMetadata().getUsage();
-        if (usage == null || usage.getTotalTokens() == null) {
-            return 0;
-        }
-        return usage.getTotalTokens().intValue();
+
+        // 否则创建新会话，标题取问题前 30 字
+        String ip = httpRequest != null ? httpRequest.getRemoteAddr() : null;
+        String ua = httpRequest != null ? httpRequest.getHeader("User-Agent") : null;
+        String title = truncateTitle(request.getQuestion());
+        return conversationService.createConversation(tenantId, userId, username, title, ip, ua);
     }
 
-    private String buildContext(List<RetrievedChunk> chunks) {
-        if (chunks.isEmpty()) {
-            return "（未找到相关文档）";
-        }
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < chunks.size(); i++) {
-            sb.append("[").append(i + 1).append("] ")
-              .append(chunks.get(i).getContent().trim())
-              .append("\n\n");
-        }
-        return sb.toString().trim();
-    }
-
-    private String buildUserPrompt(String question, String context) {
-        return """
-                参考文档：
-                %s
-
-                用户问题：%s
-                """.formatted(context, question);
-    }
-
-    private double calculateConfidence(List<RetrievedChunk> chunks) {
-        if (chunks.isEmpty()) return 0.0;
-        double avgScore = chunks.stream()
-                .mapToDouble(RetrievedChunk::getScore)
-                .average()
-                .orElse(0);
-        return Math.min(1.0, Math.max(0, avgScore));
+    private String truncateTitle(String text) {
+        if (text == null) return "新会话";
+        String clean = text.replaceAll("\\s+", " ").trim();
+        return clean.length() > 30 ? clean.substring(0, 30) + "..." : clean;
     }
 }
