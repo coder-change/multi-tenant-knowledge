@@ -1,0 +1,120 @@
+server:
+  port: 8081
+
+spring:
+  application:
+    name: multi-tenant-knowledge-base
+
+  datasource:
+    url: jdbc:mysql://localhost:3306/ai_knowledge_base?useUnicode=true&characterEncoding=utf-8&serverTimezone=Asia/Shanghai
+    username: test
+    password: test
+    driver-class-name: com.mysql.cj.jdbc.Driver
+
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:schema.sql
+      data-locations: classpath:data.sql
+
+  ai:
+    openai:
+      # DeepSeek（OpenAI 兼容协议）— 用于 Chat
+      # 请通过环境变量注入，避免提交到代码仓库
+      api-key: ${DEEPSEEK_API_KEY}
+      base-url: ${DEEPSEEK_BASE_URL:https://api.deepseek.com}
+      chat:
+        options:
+          model: deepseek-v4-pro
+          temperature: 0.3
+    # 火山引擎 doubao-embedding-vision-251215 — 用于 Embedding
+    # 请通过环境变量注入，避免提交到代码仓库
+    volcengine:
+      embedding:
+        api-key: ${ARK_API_KEY}
+        base-url: ${ARK_BASE_URL:https://ark.cn-beijing.volces.com}
+        options:
+          model: doubao-embedding-vision-251215
+    vectorstore:
+      milvus:
+        client:
+          host: ${MILVUS_HOST:localhost}
+          port: ${MILVUS_PORT:19530}
+          databaseName: "default"
+        collection:
+          name: rag_chunks
+          initialize-schema: true
+          dimension: 2048   # 向量维度，必须与 embedding 模型输出一致（doubao-embedding-vision-251215 = 2048）
+        index:
+          type: IVF_FLAT
+          metric-type: COSINE
+
+mybatis-plus:
+  configuration:
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+    map-underscore-to-camel-case: true
+  global-config:
+    db-config:
+      logic-delete-field: deleted
+      logic-delete-value: 1
+      logic-not-delete-value: 0
+
+rag:
+  document:
+    max-size-mb: 50
+    allowed-types:
+      - pdf
+      - doc
+      - docx
+      - xls
+      - xlsx
+      - md
+      - markdown
+      - txt
+    storage-path: ./uploads
+  chunking:
+    chunk-size: 800
+    chunk-overlap: 100
+    separators:
+      - "\n\n"
+      - "\n"
+      - "。"
+      - "？"
+      - "！"
+      - "；"
+      - " "
+  retrieval:
+    top-k-vector: 20
+    top-k-keyword: 20
+    top-k-final: 5
+    rerank-enabled: false
+    compression-enabled: false
+
+security:
+  jwt:
+    secret: ${JWT_SECRET:please-change-this-secret-to-a-long-random-string-at-least-32-chars-long}
+    expiration-ms: 86400000   # 24h
+
+billing:
+  plans:
+    FREE:
+      quota-documents: 100
+      quota-storage-gb: 1
+      quota-questions-per-month: 500
+      base-fee-monthly: 0
+      price-per-1k-tokens: 0
+    PRO:
+      quota-documents: 10000
+      quota-storage-gb: 100
+      quota-questions-per-month: 50000
+      base-fee-monthly: 999
+      price-per-1k-tokens: 0.01
+    ENTERPRISE:
+      # null = 无限制
+      quota-documents:
+      quota-storage-gb:
+      quota-questions-per-month:
+      base-fee-monthly: 0
+      price-per-1k-tokens: 0
+
+

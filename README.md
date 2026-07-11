@@ -56,9 +56,14 @@
 # 1. 启动依赖（MySQL + Milvus）
 docker compose up -d
 
-# 2. 配置 API Key
-export DEEPSEEK_API_KEY=sk-your-key
-export ARK_API_KEY=ark-your-key
+# 2. 配置环境变量（API Key 等敏感信息不要提交到代码仓库）
+export DEEPSEEK_API_KEY=sk-your-deepseek-key
+export ARK_API_KEY=ark-your-ark-key
+
+# 可选配置（已有默认值）
+# export DEEPSEEK_BASE_URL=https://api.deepseek.com
+# export ARK_BASE_URL=https://ark.cn-beijing.volces.com
+# export JWT_SECRET=your-long-random-secret
 
 # 3. 运行
 mvn spring-boot:run
@@ -110,15 +115,19 @@ src/main/java/com/example/knowledge/
 └── exception/        # 全局异常处理
 ```
 
-## 关键配置
+## 环境变量
 
-| 配置项 | 文件 | 说明 |
+| 变量名 | 必填 | 说明 |
 |--------|------|------|
-| DeepSeek API | `application.yml` | `spring.ai.openai.api-key` |
-| 火山引擎 Embedding | `application.yml` | `spring.ai.volcengine.embedding.*` |
-| 套餐配额 | `application.yml` | `billing.plans` |
-| Milvus 连接 | `MilvusConfig.java` | host/port/collection |
-| JWT 密钥 | `JwtUtil.java` | `SECRET` 字段 |
+| `DEEPSEEK_API_KEY` | ✅ | DeepSeek API 密钥 |
+| `ARK_API_KEY` | ✅ | 火山引擎 ARK API 密钥（Embedding） |
+| `DEEPSEEK_BASE_URL` | ❌ | DeepSeek 服务地址，默认 `https://api.deepseek.com` |
+| `ARK_BASE_URL` | ❌ | 火山引擎服务地址，默认 `https://ark.cn-beijing.volces.com` |
+| `JWT_SECRET` | ❌ | JWT 签名密钥（生产环境务必修改） |
+| `MILVUS_HOST` | ❌ | Milvus 地址，默认 `localhost` |
+| `MILVUS_PORT` | ❌ | Milvus 端口，默认 `19530` |
+
+> 敏感配置统一走环境变量，**不要写入 `application.yml` 或提交到仓库**。
 
 ## 向量维度变更
 
