@@ -18,6 +18,16 @@ log_warn()  { echo -e "${YELLOW}[WARN]${NC}  $*"; }
 log_error() { echo -e "${RED}[ERROR]${NC} $*"; }
 
 # ---------- 环境变量 ----------
+# 如存在 .env 文件，先加载其中的变量（不覆盖已 export 的变量）
+if [ -f "$SCRIPT_DIR/.env" ]; then
+    log_info "从 .env 文件加载环境变量..."
+    # shellcheck source=/dev/null
+    set -a
+    # shellcheck source=/dev/null
+    . "$SCRIPT_DIR/.env"
+    set +a
+fi
+
 export DEEPSEEK_API_KEY="${DEEPSEEK_API_KEY:-}"
 export DEEPSEEK_BASE_URL="${DEEPSEEK_BASE_URL:-https://api.deepseek.com}"
 export ARK_API_KEY="${ARK_API_KEY:-}"
@@ -191,6 +201,11 @@ usage() {
   -h, --help             显示帮助
 
 环境变量:
+  支持以下任一方式注入：
+  1. 项目根目录 .env 文件（推荐，默认加载）
+  2. 当前 shell export 的环境变量
+  3. 命令行一次性传入 KEY=VALUE ./run.sh
+
   DEEPSEEK_API_KEY       DeepSeek API 密钥（必填）
   ARK_API_KEY            火山引擎 ARK API 密钥（doubao embedding，必填）
   DEEPSEEK_BASE_URL      DeepSeek base-url (默认: https://api.deepseek.com)
@@ -202,12 +217,17 @@ usage() {
   JVM_OPTS               JVM 参数
 
 示例:
-  # 方式一：export 后启动
+  # 方式一（推荐）：使用 .env 文件
+  cp .env.example .env
+  # 编辑 .env 填入真实 key
+  ./run.sh
+
+  # 方式二：export 后启动
   export DEEPSEEK_API_KEY=sk-xxxx
   export ARK_API_KEY=ark-xxxx
   ./run.sh
 
-  # 方式二：一次性注入
+  # 方式三：一次性注入
   DEEPSEEK_API_KEY=sk-xxxx ARK_API_KEY=ark-xxxx ./run.sh
 
   # 跳过构建直接启动

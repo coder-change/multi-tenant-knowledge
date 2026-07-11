@@ -1,4 +1,8 @@
 
+.env
+.env.local
+.env.*.local
+
 .idea
 
 **/.project
@@ -28,6 +32,4 @@ logs
 *.class
 
 
-src/main/resources/application.yml
-doc
 README_FULL.md

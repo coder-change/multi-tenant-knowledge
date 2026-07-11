@@ -52,20 +52,25 @@
 
 ## 快速启动
 
+### 方式一：使用 `.env` 文件（推荐）
+
 ```bash
 # 1. 启动依赖（MySQL + Milvus）
 docker compose up -d
 
-# 2. 配置环境变量（API Key 等敏感信息不要提交到代码仓库）
-export DEEPSEEK_API_KEY=sk-your-deepseek-key
-export ARK_API_KEY=ark-your-ark-key
-
-# 可选配置（已有默认值）
-# export DEEPSEEK_BASE_URL=https://api.deepseek.com
-# export ARK_BASE_URL=https://ark.cn-beijing.volces.com
-# export JWT_SECRET=your-long-random-secret
+# 2. 复制环境变量模板并编辑
+cp .env.example .env
+# 修改 .env：填入 DEEPSEEK_API_KEY 和 ARK_API_KEY
 
 # 3. 运行
+mvn spring-boot:run
+```
+
+### 方式二：直接 export 环境变量
+
+```bash
+export DEEPSEEK_API_KEY=sk-your-deepseek-key
+export ARK_API_KEY=ark-your-ark-key
 mvn spring-boot:run
 ```
 
@@ -127,7 +132,21 @@ src/main/java/com/example/knowledge/
 | `MILVUS_HOST` | ❌ | Milvus 地址，默认 `localhost` |
 | `MILVUS_PORT` | ❌ | Milvus 端口，默认 `19530` |
 
-> 敏感配置统一走环境变量，**不要写入 `application.yml` 或提交到仓库**。
+> 敏感配置统一走环境变量，**不要写入 `application.yml` 或提交到仓库**。推荐使用项目根目录 `.env` 文件管理，应用启动时会自动加载。
+
+### `.env` 使用说明
+
+```bash
+# 1. 复制模板
+cp .env.example .env
+
+# 2. 编辑 .env 填入真实值
+# DEEPSEEK_API_KEY=sk-xxxx
+# ARK_API_KEY=ark-xxxx
+
+# 3. 启动（自动读取 .env）
+mvn spring-boot:run
+```
 
 ## 向量维度变更
 
